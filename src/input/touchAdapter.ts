@@ -16,11 +16,14 @@ export interface TouchPollResult {
   fullscreenPressed: boolean;
 }
 
+/**
+ * Mobile Touch Adapter with Slide-Friendly 8-Way D-Pad (▲ ▼ ◄ ►) on bottom-left,
+ * right-side canvas drag to aim the FPS crosshair, and zero double-tap zoom.
+ */
 export class TouchAdapter {
   private root: HTMLElement;
-  private knob: HTMLElement;
-  private joyTouchId: number | null = null;
-  private joyOrigin = { x: 0, y: 0 };
+  private dpadEl: HTMLElement;
+  private dpadTouchId: number | null = null;
   private moveX = 0;
   private moveY = 0;
 
@@ -41,8 +44,12 @@ export class TouchAdapter {
     this.root = root;
     this.root.className = 'touch-controls';
     this.root.innerHTML = `
-      <div class="touch-joystick-zone" id="touch-joy">
-        <div class="touch-joystick-knob" id="touch-knob"></div>
+      <div class="touch-dpad" id="touch-dpad" aria-label="Touch D-Pad">
+        <div class="dpad-cell dpad-up" data-dir="up">▲</div>
+        <div class="dpad-cell dpad-left" data-dir="left">◄</div>
+        <div class="dpad-cell dpad-center"></div>
+        <div class="dpad-cell dpad-right" data-dir="right">►</div>
+        <div class="dpad-cell dpad-down" data-dir="down">▼</div>
       </div>
       <div class="touch-action-cluster">
         <button class="touch-btn" data-action="clear" type="button">CLR</button>
@@ -57,8 +64,7 @@ export class TouchAdapter {
       </div>
     `;
 
-    const joyZone = this.root.querySelector('#touch-joy') as HTMLElement;
-    this.knob = this.root.querySelector('#touch-knob') as HTMLElement;
+    this.dpadEl = this.root.querySelector('#touch-dpad') as HTMLElement;
 
     for (let i = 0; i < 4; i++) {
       const btn = this.root.querySelector(`[data-slot="${i}"]`) as HTMLButtonElement;
@@ -111,58 +117,60 @@ export class TouchAdapter {
     blockBtn.addEventListener('touchend', endBlock, { passive: false });
     blockBtn.addEventListener('touchcancel', endBlock, { passive: false });
 
-    // Virtual Left Thumbstick
-    joyZone.addEventListener(
+    // Slide-Friendly 8-Way Touch D-Pad
+    const updateDpadFromTouch = (clientX: number, clientY: number) => {
+      const rect = this.dpadEl.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      const dead = rect.width * 0.14;
+
+      this.moveX = Math.abs(dx) > dead ? Math.sign(dx) : 0;
+      this.moveY = Math.abs(dy) > dead ? Math.sign(dy) : 0;
+      this.updateDpadHighlights();
+    };
+
+    this.dpadEl.addEventListener(
       'touchstart',
       (e) => {
         e.preventDefault();
         onActivity();
         const t = e.changedTouches[0];
         if (!t) return;
-        this.joyTouchId = t.identifier;
-        const rect = joyZone.getBoundingClientRect();
-        this.joyOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        this.dpadTouchId = t.identifier;
+        updateDpadFromTouch(t.clientX, t.clientY);
       },
       { passive: false }
     );
 
-    joyZone.addEventListener(
+    this.dpadEl.addEventListener(
       'touchmove',
       (e) => {
         e.preventDefault();
         for (const t of Array.from(e.changedTouches)) {
-          if (t.identifier === this.joyTouchId) {
-            const dx = t.clientX - this.joyOrigin.x;
-            const dy = t.clientY - this.joyOrigin.y;
-            const maxR = 44;
-            const dist = Math.hypot(dx, dy);
-            const clamped = Math.min(dist, maxR);
-            const ang = Math.atan2(dy, dx);
-            const kx = Math.cos(ang) * clamped;
-            const ky = Math.sin(ang) * clamped;
-            this.knob.style.transform = `translate(${kx}px, ${ky}px)`;
-            this.moveX = kx / maxR;
-            this.moveY = ky / maxR;
+          if (t.identifier === this.dpadTouchId) {
+            updateDpadFromTouch(t.clientX, t.clientY);
           }
         }
       },
       { passive: false }
     );
 
-    const endJoy = (e: TouchEvent) => {
+    const endDpad = (e: TouchEvent) => {
       for (const t of Array.from(e.changedTouches)) {
-        if (t.identifier === this.joyTouchId) {
-          this.joyTouchId = null;
+        if (t.identifier === this.dpadTouchId) {
+          this.dpadTouchId = null;
           this.moveX = 0;
           this.moveY = 0;
-          this.knob.style.transform = 'translate(0px, 0px)';
+          this.updateDpadHighlights();
         }
       }
     };
-    joyZone.addEventListener('touchend', endJoy, { passive: false });
-    joyZone.addEventListener('touchcancel', endJoy, { passive: false });
+    this.dpadEl.addEventListener('touchend', endDpad, { passive: false });
+    this.dpadEl.addEventListener('touchcancel', endDpad, { passive: false });
 
-    // Right-side Canvas Drag for Camera Orbit (no double-tap zoom!)
+    // Canvas Drag for FPS Crosshair Aim (zero double-tap zoom)
     canvas.addEventListener(
       'touchstart',
       (e) => {
@@ -182,8 +190,8 @@ export class TouchAdapter {
         e.preventDefault();
         for (const t of Array.from(e.changedTouches)) {
           if (t.identifier === this.lookTouchId) {
-            this.lookDeltaX += (t.clientX - this.lookLast.x) * 0.14;
-            this.lookDeltaY += (t.clientY - this.lookLast.y) * 0.1;
+            this.lookDeltaX += (t.clientX - this.lookLast.x) * 1.4;
+            this.lookDeltaY += (t.clientY - this.lookLast.y) * 1.1;
             this.lookLast = { x: t.clientX, y: t.clientY };
           }
         }
@@ -200,6 +208,13 @@ export class TouchAdapter {
     };
     canvas.addEventListener('touchend', endLook, { passive: false });
     canvas.addEventListener('touchcancel', endLook, { passive: false });
+  }
+
+  private updateDpadHighlights(): void {
+    this.dpadEl.querySelector('[data-dir="up"]')?.classList.toggle('active', this.moveY < 0);
+    this.dpadEl.querySelector('[data-dir="down"]')?.classList.toggle('active', this.moveY > 0);
+    this.dpadEl.querySelector('[data-dir="left"]')?.classList.toggle('active', this.moveX < 0);
+    this.dpadEl.querySelector('[data-dir="right"]')?.classList.toggle('active', this.moveX > 0);
   }
 
   setVisible(visible: boolean): void {

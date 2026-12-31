@@ -30,6 +30,8 @@ export class Hud {
   private manaLabelEl: HTMLElement;
   private stripEl: HTMLElement;
   private hintEl: HTMLElement;
+  private crosshairEl: HTMLElement;
+  private aimPromptEl: HTMLElement;
   private callbacks: HudCallbacks;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
@@ -51,6 +53,9 @@ export class Hud {
           ${fsBtnHtml}
         </div>
       </div>
+
+      <div class="crosshair" id="hud-crosshair" aria-hidden="true"></div>
+      <div class="aim-prompt" id="hud-aim-prompt">Click screen to aim (FPS Mode) · Esc to unlock cursor</div>
 
       <div class="toast-stack" id="hud-toasts"></div>
 
@@ -101,6 +106,8 @@ export class Hud {
     this.manaLabelEl = this.root.querySelector('#hud-mana-label')!;
     this.stripEl = this.root.querySelector('#hud-element-strip')!;
     this.hintEl = this.root.querySelector('#hud-controls-hint')!;
+    this.crosshairEl = this.root.querySelector('#hud-crosshair')!;
+    this.aimPromptEl = this.root.querySelector('#hud-aim-prompt')!;
     this.touchContainer = this.root.querySelector('#touch-root')!;
 
     this.root.querySelector('#btn-menu')?.addEventListener('click', () => this.callbacks.onOpenMenu());
@@ -127,9 +134,19 @@ export class Hud {
     lockTarget: CombatEntity | null;
     interactLabel: string | null;
     device: InputDeviceKind;
+    isPointerLocked: boolean;
   }): void {
-    const { player, zoneLabel, discoveredCount, solvedPuzzlesCount, totalPuzzles, lockTarget, interactLabel, device } =
-      params;
+    const {
+      player,
+      zoneLabel,
+      discoveredCount,
+      solvedPuzzlesCount,
+      totalPuzzles,
+      lockTarget,
+      interactLabel,
+      device,
+      isPointerLocked,
+    } = params;
 
     this.zoneTitleEl.textContent = zoneLabel;
     this.zoneSubEl.textContent = `Lv. ${player.level} · Bar Space: ${player.maxBarSpace} · Grimoire: ${discoveredCount}/25 · Trials: ${solvedPuzzlesCount}/${totalPuzzles}`;
@@ -168,6 +185,10 @@ export class Hud {
     const { matchedIndices, previewText } = previewSequence(player.queuedElements);
     this.previewEl.textContent = previewText;
 
+    // Crosshair & Click-to-Aim prompt
+    this.crosshairEl.classList.toggle('active', matchedIndices.size > 0 || Boolean(lockTarget));
+    this.aimPromptEl.classList.toggle('visible', device === 'keyboard' && !isPointerLocked);
+
     let usedSpaces = 0;
     const slotsHtml: string[] = [];
     player.queuedElements.forEach((el, idx) => {
@@ -187,7 +208,7 @@ export class Hud {
     // Equipped Element Strip (hidden on touch since touch has dedicated buttons)
     if (device === 'touch') {
       this.stripEl.style.display = 'none';
-      this.hintEl.textContent = 'Left Stick: Move · Drag Right: Camera · Hold BLK to Defend / Perfect Block';
+      this.hintEl.textContent = 'D-Pad: Move · Drag Screen: Aim · Hold BLK to Defend / Perfect Block';
     } else {
       this.stripEl.style.display = 'flex';
       const labels = device === 'gamepad' ? ['A', 'B', 'X', 'Y'] : ['1', '2', '3', '4'];
@@ -208,8 +229,8 @@ export class Hud {
 
       this.hintEl.textContent =
         device === 'gamepad'
-          ? 'LT: Block/Parry · RT: Cast · LB: Clear · RB: Dodge · R3: Lock-On · Start: Grimoire · Select: Fullscreen'
-          : 'WASD: Move · Drag Mouse: Look · 1-4: Queue · Shift/RMB: Block · Space/LMB: Cast · Q: Clear · C: Dodge · Tab: Lock-On · G: Grimoire';
+          ? 'L-Stick: Move · R-Stick: Aim · A/B/X/Y: Spells · LT: Block/Parry · RT: Cast · LB: Clear · RB: Dodge · R3: Lock-On · Start: Grimoire'
+          : 'WASD / Arrows / Numpad 8426: Move · Mouse: Aim · 1-4: Spells · LMB: Cast · RMB/Shift: Block · Space: Dodge · Q: Clear · Tab: Lock-On · G: Grimoire';
     }
   }
 }

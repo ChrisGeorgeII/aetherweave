@@ -16,6 +16,7 @@ export interface ModalCallbacks {
   onUpdateLoadout: (loadout: [ElementId, ElementId, ElementId, ElementId]) => void;
   onSetQuality: (quality: QualityPreset) => void;
   onSetVolume: (volume: number) => void;
+  onSetSensitivity: (sensitivity: number) => void;
   onToggleFullscreen: () => void;
   onImportSave: (data: SaveData) => void;
 }
@@ -183,6 +184,14 @@ export class GrimoireModal {
         </div>
 
         <div class="setting-row">
+          <div>
+            <strong>Aim Sensitivity (Mouse &amp; Xbox Right Stick)</strong>
+            <div style="font-size:0.8rem;color:#94a3b8">${save.sensitivity.toFixed(1)}x</div>
+          </div>
+          <input id="setting-sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="${save.sensitivity}" />
+        </div>
+
+        <div class="setting-row">
           <div><strong>Fullscreen Mode</strong></div>
           <button class="tab-btn" id="setting-fullscreen" type="button">⛶ Toggle Fullscreen</button>
         </div>
@@ -264,6 +273,11 @@ export class GrimoireModal {
     const volSlider = this.root.querySelector('#setting-volume') as HTMLInputElement | null;
     if (volSlider) {
       volSlider.oninput = () => this.callbacks.onSetVolume(Number(volSlider.value));
+    }
+
+    const sensSlider = this.root.querySelector('#setting-sensitivity') as HTMLInputElement | null;
+    if (sensSlider) {
+      sensSlider.oninput = () => this.callbacks.onSetSensitivity(Number(sensSlider.value));
     }
 
     this.root.querySelector('#setting-fullscreen')?.addEventListener('click', () => {

@@ -9,6 +9,7 @@ export interface SaveData {
   solvedPuzzles: string[];
   quality: 'auto' | 'native4k' | 'performance';
   volume: number;
+  sensitivity: number;
 }
 
 const STORAGE_KEY = 'aetherweave_save_v1';
@@ -23,6 +24,7 @@ export function createDefaultSave(): SaveData {
     solvedPuzzles: [],
     quality: 'auto',
     volume: 0.65,
+    sensitivity: 1.0,
   };
 }
 

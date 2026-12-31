@@ -7,8 +7,12 @@ export type InputDeviceKind = 'keyboard' | 'gamepad' | 'touch';
 export interface InputFrame {
   moveX: number;
   moveY: number;
-  lookX: number;
-  lookY: number;
+  /** Direct pixel delta from Pointer Lock mouse or touch drag (frame-rate independent) */
+  mouseLookX: number;
+  mouseLookY: number;
+  /** Continuous stick rate from Xbox Right Stick (scaled by dt) */
+  stickLookX: number;
+  stickLookY: number;
   queueSlot: [boolean, boolean, boolean, boolean];
   blockHeld: boolean;
   castPressed: boolean;
@@ -63,6 +67,14 @@ export class InputManager {
     }
   }
 
+  setModalOpen(open: boolean): void {
+    this.kbMouse.setModalOpen(open);
+  }
+
+  isPointerLocked(): boolean {
+    return this.kbMouse.isPointerLocked();
+  }
+
   poll(): InputFrame {
     const gp = this.gamepad.poll();
     if (gp.hadActivity) {
@@ -76,8 +88,10 @@ export class InputManager {
     return {
       moveX: clamp(km.moveX + gp.moveX + tc.moveX),
       moveY: clamp(km.moveY + gp.moveY + tc.moveY),
-      lookX: km.lookX + gp.lookX + tc.lookX,
-      lookY: km.lookY + gp.lookY + tc.lookY,
+      mouseLookX: km.lookX + tc.lookX,
+      mouseLookY: km.lookY + tc.lookY,
+      stickLookX: gp.lookX,
+      stickLookY: gp.lookY,
       queueSlot: [
         km.queueSlot[0] || gp.queueSlot[0] || tc.queueSlot[0],
         km.queueSlot[1] || gp.queueSlot[1] || tc.queueSlot[1],

@@ -108,7 +108,9 @@ export class AetherweaveEngine {
     });
 
     this.modal = new GrimoireModal(modalRoot, {
-      onClose: () => {},
+      onClose: () => {
+        this.input.setModalOpen(false);
+      },
       onUpdateLoadout: (loadout) => {
         this.player.loadout = loadout;
         this.save.loadout = loadout;
@@ -124,6 +126,10 @@ export class AetherweaveEngine {
       onSetVolume: (v) => {
         this.save.volume = v;
         this.sound.setVolume(v);
+        persistSave(this.save);
+      },
+      onSetSensitivity: (s) => {
+        this.save.sensitivity = s;
         persistSave(this.save);
       },
       onToggleFullscreen: () => void toggleFullscreen(),
@@ -176,7 +182,9 @@ export class AetherweaveEngine {
   private toggleModal(tab: 'grimoire' | 'loadout' | 'settings'): void {
     if (this.modal.isOpen) {
       this.modal.close();
+      this.input.setModalOpen(false);
     } else {
+      this.input.setModalOpen(true);
       this.modal.open(tab, this.save, this.input.getGamepadDiagnostics());
     }
   }
@@ -323,8 +331,15 @@ export class AetherweaveEngine {
       return;
     }
 
-    // Camera look
-    this.cameraRig.applyLookInput(input.lookX, input.lookY, dt);
+    // Camera look (FPS Mouse Pointer Lock + Xbox Right Stick + Touch Drag)
+    this.cameraRig.applyLookInput(
+      input.mouseLookX,
+      input.mouseLookY,
+      input.stickLookX,
+      input.stickLookY,
+      this.save.sensitivity,
+      dt
+    );
 
     if (input.lockOnPressed) {
       this.toggleLockOn();
@@ -351,7 +366,7 @@ export class AetherweaveEngine {
       beginCast(this.player);
     }
 
-    // Movement relative to camera
+    // FPS Strafing relative to crosshair forward/right
     const fwd = this.cameraRig.getForwardXZ();
     const right = this.cameraRig.getRightXZ();
     const moveWorldX = right.x * input.moveX - fwd.x * input.moveY;
@@ -359,8 +374,8 @@ export class AetherweaveEngine {
     const moveMag = Math.hypot(moveWorldX, moveWorldZ);
 
     if (input.dodgePressed) {
-      const dx = moveMag > 0.1 ? moveWorldX : Math.sin(this.player.facingYaw);
-      const dz = moveMag > 0.1 ? moveWorldZ : Math.cos(this.player.facingYaw);
+      const dx = moveMag > 0.1 ? moveWorldX : fwd.x;
+      const dz = moveMag > 0.1 ? moveWorldZ : fwd.z;
       triggerDodge(this.player, dx, dz);
     }
 
@@ -374,9 +389,14 @@ export class AetherweaveEngine {
       const nz = moveWorldZ / moveMag;
       this.player.x += nx * speed * dt;
       this.player.z += nz * speed * dt;
-      if (!this.getLockedTarget()) {
-        this.player.facingYaw = Math.atan2(nx, nz);
-      }
+    }
+
+    // Always face crosshair (or locked target) for crisp FPS strafe-aiming
+    const lockedTarget = this.getLockedTarget();
+    if (lockedTarget) {
+      this.player.facingYaw = Math.atan2(lockedTarget.x - this.player.x, lockedTarget.z - this.player.z);
+    } else {
+      this.player.facingYaw = this.cameraRig.getFacingYaw();
     }
 
     // Vertical physics (Updraft Pillar)
@@ -392,11 +412,6 @@ export class AetherweaveEngine {
     // Clamp to Sanctum bounds (120m x 120m cross)
     this.player.x = Math.max(-50, Math.min(50, this.player.x));
     this.player.z = Math.max(-50, Math.min(50, this.player.z));
-
-    const lockedTarget = this.getLockedTarget();
-    if (lockedTarget) {
-      this.player.facingYaw = Math.atan2(lockedTarget.x - this.player.x, lockedTarget.z - this.player.z);
-    }
 
     // Nearby Interactable check
     this.nearbyInteractable = null;
@@ -459,6 +474,7 @@ export class AetherweaveEngine {
         lockTarget: lockedTarget,
         interactLabel: this.nearbyInteractable?.label ?? null,
         device: this.input.activeDevice,
+        isPointerLocked: this.input.isPointerLocked(),
       });
     }
   }
