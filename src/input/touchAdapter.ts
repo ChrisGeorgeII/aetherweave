@@ -9,6 +9,7 @@ export interface TouchPollResult {
   blockHeld: boolean;
   castPressed: boolean;
   clearPressed: boolean;
+  jumpPressed: boolean;
   dodgePressed: boolean;
   lockOnPressed: boolean;
   interactPressed: boolean;
@@ -241,6 +242,7 @@ export class TouchAdapter {
       blockHeld: this.blockHeld,
       castPressed: this.castPressed,
       clearPressed: this.clearPressed,
+      jumpPressed: false,
       dodgePressed: this.dodgePressed,
       lockOnPressed: this.lockOnPressed,
       interactPressed: false,

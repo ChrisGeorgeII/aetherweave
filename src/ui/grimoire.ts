@@ -4,12 +4,30 @@ import {
   ELEMENTS,
   type ElementId,
 } from '../sim/elements';
-import { SPELL_RECIPES } from '../sim/recipes';
+import { SPELL_RECIPES, type SpellDelivery, type SpellRecipe, type SpellTier } from '../sim/recipes';
 import { decodeSaveCode, encodeSaveCode, type SaveData } from '../core/saveSystem';
 import type { GamepadDiagnostics } from '../input/gamepadAdapter';
 import type { QualityPreset } from '../render/sceneManager';
 
 export type ModalTab = 'grimoire' | 'loadout' | 'settings';
+type GrimoireFilter = 'all' | 'discovered' | 'undiscovered';
+
+const DELIVERY_LABELS: Record<SpellDelivery, string> = {
+  projectile: 'Projectile',
+  wall: 'Wall',
+  cone: 'Cone',
+  dash: 'Dash',
+  aoe: 'AoE',
+  pillar: 'Pillar',
+  beam: 'Beam',
+  self_ward: 'Ward',
+};
+
+const TIER_SECTIONS: Array<{ tier: SpellTier; title: string; subtitle: string }> = [
+  { tier: 'primal_pair', title: 'Primal Pairs', subtitle: '2-element core weaves (2 Space · 20 MP)' },
+  { tier: 'higher_art', title: 'Higher-Element Arts', subtitle: 'Higher + Primal weaves (3 Space · 30 MP)' },
+  { tier: 'grand_art', title: 'Grand Arts', subtitle: 'Multi-step master weaves (3–5 Space · 35–60 MP)' },
+];
 
 export interface ModalCallbacks {
   onClose: () => void;
@@ -29,6 +47,7 @@ export class GrimoireModal {
   private callbacks: ModalCallbacks;
   isOpen = false;
   activeTab: ModalTab = 'grimoire';
+  private grimoireFilter: GrimoireFilter = 'all';
   private focusIndex = 0;
 
   constructor(root: HTMLElement, callbacks: ModalCallbacks) {
@@ -107,28 +126,109 @@ export class GrimoireModal {
     let bodyHtml = '';
 
     if (this.activeTab === 'grimoire') {
-      bodyHtml = `
-        <div style="color:#cbd5e1;font-size:0.9rem">
-          Discovered <strong>${discovered.size} / ${SPELL_RECIPES.length}</strong> Spells.
-          Order matters! Combine elements in your Tactical Bar to unlock new entries and earn Discovery XP.
-        </div>
-        <div class="grimoire-grid">
-          ${SPELL_RECIPES.map((r) => {
-            const isFound = discovered.has(r.id);
-            const seqLabel = isFound
-              ? r.sequence.map((e) => ELEMENTS[e].name).join(' → ')
-              : `${ELEMENTS[r.sequence[0]].name} → ${r.sequence.slice(1).map(() => '?').join(' → ')}`;
-            return `
-              <div class="spell-card ${isFound ? 'discovered' : ''}">
-                <div class="spell-card-title">${isFound ? r.name : '??? (Undiscovered)'}</div>
-                <div class="spell-card-seq">${seqLabel} · ${r.spaceCost} Space · ${r.manaCost} MP</div>
-                <div class="spell-card-desc">
-                  ${isFound ? `<strong>Combat:</strong> ${r.combatRole}<br/><strong>Puzzle:</strong> ${r.puzzleUse}` : `<em>Hint: ${r.hint}</em>`}
+      const renderSeqPills = (recipe: SpellRecipe, isFound: boolean) =>
+        recipe.sequence
+          .map((el, idx) => {
+            if (isFound || idx === 0) {
+              const def = ELEMENTS[el];
+              return `<span class="grim-el-pill" style="border-color:${def.color};color:${def.color}">${def.name}</span>`;
+            }
+            return `<span class="grim-el-pill unknown">?</span>`;
+          })
+          .join('<span class="grim-arrow">→</span>');
+
+      const renderCard = (r: SpellRecipe) => {
+        const isFound = discovered.has(r.id);
+        if (isFound) {
+          const stats: string[] = [];
+          if (r.damage > 0) stats.push(`${r.damage} DMG`);
+          if (r.heal) stats.push(`+${r.heal} HP`);
+          const statHtml = stats.length > 0 ? `<span class="grim-stat-pill">${stats.join(' · ')}</span>` : '';
+
+          return `
+            <div class="spell-card discovered">
+              <div class="spell-card-head">
+                <div class="spell-card-title">${r.name}</div>
+                <div class="spell-card-badges">
+                  <span class="grim-delivery-pill">${DELIVERY_LABELS[r.delivery]}</span>
+                  ${statHtml}
                 </div>
               </div>
-            `;
-          }).join('')}
+              <div class="spell-card-seq">
+                <div class="grim-seq-pills">${renderSeqPills(r, true)}</div>
+                <span class="grim-cost">${r.spaceCost}sp · ${r.manaCost} MP</span>
+              </div>
+              <div class="spell-card-desc">
+                <strong>Combat:</strong> ${r.combatRole}
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="spell-card undiscovered">
+            <div class="spell-card-head">
+              <div class="spell-card-title muted">???</div>
+              <span class="grim-cost">${r.spaceCost}sp · ${r.manaCost} MP</span>
+            </div>
+            <div class="spell-card-seq">
+              <div class="grim-seq-pills">${renderSeqPills(r, false)}</div>
+            </div>
+            <div class="spell-card-desc">
+              <div class="grim-puzzle"><strong>Puzzle:</strong> ${r.puzzleUse}</div>
+              <div class="grim-hint"><em>Hint: ${r.hint}</em></div>
+            </div>
+          </div>
+        `;
+      };
+
+      const sectionsHtml = TIER_SECTIONS.map(({ tier, title, subtitle }) => {
+        const tierRecipes = SPELL_RECIPES.filter((r) => r.tier === tier);
+        const tierFoundCount = tierRecipes.filter((r) => discovered.has(r.id)).length;
+        const visibleRecipes = tierRecipes.filter((r) => {
+          const isFound = discovered.has(r.id);
+          if (this.grimoireFilter === 'discovered') return isFound;
+          if (this.grimoireFilter === 'undiscovered') return !isFound;
+          return true;
+        });
+
+        if (visibleRecipes.length === 0) return '';
+
+        return `
+          <section class="grimoire-section">
+            <div class="grimoire-section-head">
+              <div>
+                <h3 class="grimoire-section-title">${title}</h3>
+                <span class="grimoire-section-sub">${subtitle}</span>
+              </div>
+              <span class="grimoire-tier-count">${tierFoundCount} / ${tierRecipes.length}</span>
+            </div>
+            <div class="grimoire-grid">
+              ${visibleRecipes.map(renderCard).join('')}
+            </div>
+          </section>
+        `;
+      })
+        .filter(Boolean)
+        .join('');
+
+      const emptyMsg =
+        sectionsHtml ||
+        `<div class="grimoire-empty">No spells match this filter yet. Experiment with element combos in your Tactical Bar!</div>`;
+
+      bodyHtml = `
+        <div class="grimoire-toolbar">
+          <div class="grimoire-progress">
+            Discovered <strong>${discovered.size} / ${SPELL_RECIPES.length}</strong> Spells
+            <span class="grimoire-progress-sub">· Order matters! Combine elements in your Tactical Bar to unlock entries.</span>
+          </div>
+          <div class="grimoire-filters">
+            <button class="filter-pill ${this.grimoireFilter === 'all' ? 'active' : ''}" data-filter="all" type="button">All (${SPELL_RECIPES.length})</button>
+            <button class="filter-pill ${this.grimoireFilter === 'discovered' ? 'active' : ''}" data-filter="discovered" type="button">Discovered (${discovered.size})</button>
+            <button class="filter-pill ${this.grimoireFilter === 'undiscovered' ? 'active' : ''}" data-filter="undiscovered" type="button">Undiscovered (${SPELL_RECIPES.length - discovered.size})</button>
+          </div>
         </div>
+        ${emptyMsg}
       `;
     } else if (this.activeTab === 'loadout') {
       bodyHtml = `
@@ -242,6 +342,13 @@ export class GrimoireModal {
       btn.onclick = () => {
         this.activeTab = btn.dataset.tab as ModalTab;
         this.focusIndex = 0;
+        this.render(save, diag);
+      };
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach((btn) => {
+      btn.onclick = () => {
+        this.grimoireFilter = btn.dataset.filter as GrimoireFilter;
         this.render(save, diag);
       };
     });

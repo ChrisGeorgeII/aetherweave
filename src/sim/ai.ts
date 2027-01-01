@@ -189,15 +189,16 @@ export function stepConstructAI(
       return { castTriggered: false };
     }
   } else {
-    // Gentle spacing movement inside the North Sparring Arena
-    if (ai.entity.guardBreakTimer <= 0 && !ai.entity.activeCast) {
+    // Gentle spacing movement inside the North Sparring Arena (respects Root & Slow)
+    if (ai.entity.guardBreakTimer <= 0 && ai.entity.rootTimer <= 0 && !ai.entity.activeCast) {
+      const slowMult = ai.entity.slowTimer > 0 ? 0.45 : 1.0;
       const desiredDist = ai.archetype === 'mist_stalker' ? 8 : 10;
       if (dist > desiredDist + 2 && dist < 28) {
-        ai.entity.x += (dx / dist) * 3.2 * dt;
-        ai.entity.z += (dz / dist) * 3.2 * dt;
+        ai.entity.x += (dx / dist) * 3.2 * slowMult * dt;
+        ai.entity.z += (dz / dist) * 3.2 * slowMult * dt;
       } else if (dist < desiredDist - 2) {
-        ai.entity.x -= (dx / dist) * 2.4 * dt;
-        ai.entity.z -= (dz / dist) * 2.4 * dt;
+        ai.entity.x -= (dx / dist) * 2.4 * slowMult * dt;
+        ai.entity.z -= (dz / dist) * 2.4 * slowMult * dt;
       }
     }
   }

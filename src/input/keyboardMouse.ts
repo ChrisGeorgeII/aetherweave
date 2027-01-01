@@ -9,6 +9,7 @@ export interface KbMousePollResult {
   blockHeld: boolean;
   castPressed: boolean;
   clearPressed: boolean;
+  jumpPressed: boolean;
   dodgePressed: boolean;
   lockOnPressed: boolean;
   interactPressed: boolean;
@@ -27,8 +28,9 @@ export interface KbMousePollResult {
  * - Click canvas to enter Pointer Lock (moving mouse immediately aims crosshair).
  * - Movement: WASD, Arrow Keys (Up/Down/Left/Right), AND Numpad 8/4/2/6.
  * - Spells: Top-row 1/2/3/4.
- * - Combat: Left Click = Cast, Right Click or Shift = Block/Parry, Space = Dodge,
- *   Q / Middle Click = Clear Bar, E = Interact, Tab = Lock-On, G = Grimoire/Menu.
+ * - Combat: Left Click = Cast, Right Click or Shift = Block/Parry, Space = Jump,
+ *   Left Ctrl / C / Double-Tap WASD = Dodge, Q / Middle Click = Clear Bar,
+ *   E = Interact, Tab = Lock-On, G = Grimoire/Menu.
  * - Esc cleanly releases Pointer Lock (or closes modal if open).
  */
 export class KeyboardMouseAdapter {
@@ -41,6 +43,8 @@ export class KeyboardMouseAdapter {
   private lookDeltaX = 0;
   private lookDeltaY = 0;
   private modalOpen = false;
+  private lastMoveTapTime = new Map<string, number>();
+  private doubleTapDodgeQueued = false;
 
   constructor(canvas: HTMLCanvasElement, onActivity: () => void) {
     this.canvas = canvas;
@@ -52,6 +56,19 @@ export class KeyboardMouseAdapter {
       onActivity();
       if (!this.keysDown.has(e.code)) {
         this.edgeQueue.add(e.code);
+        if (
+          !this.modalOpen &&
+          ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)
+        ) {
+          const now = performance.now();
+          const prev = this.lastMoveTapTime.get(e.code) ?? 0;
+          if (now - prev > 30 && now - prev <= 260) {
+            this.doubleTapDodgeQueued = true;
+            this.lastMoveTapTime.delete(e.code);
+          } else {
+            this.lastMoveTapTime.set(e.code, now);
+          }
+        }
       }
       this.keysDown.add(e.code);
       if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
@@ -177,7 +194,12 @@ export class KeyboardMouseAdapter {
       blockHeld: this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight') || this.mouseRightHeld,
       castPressed,
       clearPressed,
-      dodgePressed: this.consume('Space') || this.consume('KeyC') || this.consume('ControlLeft'),
+      jumpPressed: this.consume('Space'),
+      dodgePressed: (() => {
+        const dtDodge = this.doubleTapDodgeQueued;
+        this.doubleTapDodgeQueued = false;
+        return this.consume('KeyC') || this.consume('ControlLeft') || this.consume('ControlRight') || dtDodge;
+      })(),
       lockOnPressed: this.consume('Tab'),
       interactPressed: this.consume('KeyE') || this.consume('KeyF'),
       menuPressed,

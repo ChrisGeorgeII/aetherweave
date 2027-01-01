@@ -104,4 +104,30 @@ export class SoundManager {
       this.playTone(n, 0.38, 'triangle', 0.2, idx * 0.08);
     });
   }
+
+  playJump(): void {
+    if (!this.ctx || !this.masterGain || this.volume <= 0.001) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.11);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  playHit(isBlocked = false): void {
+    if (isBlocked) {
+      this.playTone(260, 0.1, 'square', 0.1, 0);
+    } else {
+      this.playTone(170, 0.09, 'triangle', 0.16, 0);
+      this.playTone(340, 0.07, 'sine', 0.09, 0.015);
+    }
+  }
 }

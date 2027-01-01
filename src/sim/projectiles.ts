@@ -5,6 +5,7 @@ import type { SurfaceState, CloudState } from './chemistry';
 export interface ActiveProjectile {
   id: string;
   casterId: string;
+  recipeId?: string;
   name: string;
   delivery: SpellDelivery;
   x: number;
@@ -25,6 +26,12 @@ export interface ActiveProjectile {
   hitEntityIds: Set<string>;
   reflectsProjectiles?: boolean;
   blocksMovement?: boolean;
+  platformTopY?: number;
+  /** Positive pushes away from projectile/caster; negative pulls toward projectile center */
+  knockback?: number;
+  launchUp?: number;
+  slowDuration?: number;
+  rootDuration?: number;
 }
 
 let projCounter = 0;
@@ -51,9 +58,37 @@ export function spawnRecipeProjectile(params: {
 
   const spawnDist = isWall ? 3.5 : recipe.delivery === 'aoe' ? Math.min(7, recipe.range * 0.6) : 1.4;
 
+  const knockbackByRecipe: Record<string, number> = {
+    scalding_steam: 11,
+    heatwave_surge: 13,
+    pyroclastic_surge: 16,
+    sandstorm_vortex: -11,
+    gravity_well: -14,
+    eclipse_rift: -12,
+  };
+
+  const slowByRecipe: Record<string, number> = {
+    frost_gale: 3.5,
+    mudslide_quake: 3.0,
+    chrono_ripple: 4.5,
+  };
+
+  const rootByRecipe: Record<string, number> = {
+    bramble_snare: 2.8,
+  };
+
+  const launchUpByRecipe: Record<string, number> = {
+    boiling_geyser: 8.5,
+    updraft_pillar: 9.5,
+  };
+
+  const platformTopY =
+    recipe.delivery === 'pillar' ? 3.2 : recipe.delivery === 'wall' ? 2.5 : undefined;
+
   return {
     id: `proj_${projCounter}`,
     casterId,
+    recipeId: recipe.id,
     name: recipe.name,
     delivery: recipe.delivery,
     x: x + nx * spawnDist,
@@ -74,6 +109,11 @@ export function spawnRecipeProjectile(params: {
     hitEntityIds: new Set(),
     reflectsProjectiles: recipe.id === 'aegis_mirror',
     blocksMovement: isWall,
+    platformTopY,
+    knockback: knockbackByRecipe[recipe.id],
+    launchUp: launchUpByRecipe[recipe.id],
+    slowDuration: slowByRecipe[recipe.id],
+    rootDuration: rootByRecipe[recipe.id],
   };
 }
 

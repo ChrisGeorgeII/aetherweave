@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyImpulse,
   applyIncomingDamage,
   beginCast,
   clearQueuedBar,
@@ -7,7 +8,9 @@ import {
   grantXp,
   queueElement,
   setBlocking,
+  stepCombatEntity,
   triggerDodge,
+  triggerJump,
 } from '../src/sim/combat';
 
 describe('Combat, Mana-as-Guard, Perfect Block & Bar Growth', () => {
@@ -98,5 +101,50 @@ describe('Combat, Mana-as-Guard, Perfect Block & Bar Growth', () => {
     beginCast(player);
     setBlocking(player, true, 2.0);
     expect(player.activeCast).toBeNull();
+  });
+
+  it('allows Jump when grounded or on a spell wall/pillar, blocks mid-air and rooted jumps', () => {
+    const player = createCombatEntity({
+      id: 'p1',
+      name: 'Weaver',
+      isPlayer: true,
+      x: 0,
+      z: 0,
+      loadout: ['fire', 'earth', 'water', 'air'],
+    });
+
+    expect(triggerJump(player, 0)).toBe(true);
+    expect(player.vy).toBeGreaterThan(8);
+    // Already ascending: cannot double-jump
+    expect(triggerJump(player, 0)).toBe(false);
+
+    // Landed on a Magma Wall at y = 2.5
+    player.y = 2.5;
+    player.vy = 0;
+    expect(triggerJump(player, 2.5)).toBe(true);
+
+    // Rooted cannot jump or dodge
+    player.y = 0;
+    player.vy = 0;
+    player.rootTimer = 2.0;
+    expect(triggerJump(player, 0)).toBe(false);
+    expect(triggerDodge(player, 1, 0)).toBe(false);
+  });
+
+  it('applies and smoothly decays knockback/pull impulses during stepCombatEntity', () => {
+    const enemy = createCombatEntity({
+      id: 'e1',
+      name: 'Construct',
+      isPlayer: false,
+      x: 0,
+      z: 0,
+      loadout: ['fire', 'earth', 'water', 'air'],
+    });
+
+    applyImpulse(enemy, 10, 0, 8.5);
+    expect(enemy.vy).toBe(8.5);
+    stepCombatEntity(enemy, 0.1, () => {});
+    expect(enemy.x).toBeGreaterThan(0.5);
+    expect(enemy.knockbackVx).toBeLessThan(10);
   });
 });

@@ -1,8 +1,32 @@
+import * as THREE from 'three';
 import { ELEMENTS, type ElementId } from '../sim/elements';
 import type { CombatEntity } from '../sim/combat';
 import { previewSequence } from '../sim/patternScanner';
+import type { SpellDelivery } from '../sim/recipes';
 import type { InputDeviceKind } from '../input/inputManager';
 import { isFullscreenSupported } from '../render/sceneManager';
+
+const DELIVERY_LABELS: Record<SpellDelivery, string> = {
+  projectile: 'Projectile',
+  wall: 'Wall',
+  cone: 'Cone',
+  dash: 'Dash',
+  aoe: 'AoE',
+  pillar: 'Pillar',
+  beam: 'Beam',
+  self_ward: 'Ward',
+};
+
+interface FloatingTextItem {
+  el: HTMLElement;
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  ttl: number;
+  maxTtl: number;
+  offsetX: number;
+}
 
 export interface HudCallbacks {
   onOpenMenu: () => void;
@@ -31,7 +55,13 @@ export class Hud {
   private stripEl: HTMLElement;
   private hintEl: HTMLElement;
   private crosshairEl: HTMLElement;
+  private hitmarkerEl: HTMLElement;
   private aimPromptEl: HTMLElement;
+  private worldLayerEl: HTMLElement;
+  private floatingTexts: FloatingTextItem[] = [];
+  private enemyBars = new Map<string, HTMLElement>();
+  private hitmarkerTimer = 0;
+  private tempVec = new THREE.Vector3();
   private callbacks: HudCallbacks;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
@@ -54,7 +84,11 @@ export class Hud {
         </div>
       </div>
 
-      <div class="crosshair" id="hud-crosshair" aria-hidden="true"></div>
+      <div class="world-overlay-layer" id="hud-world-layer" aria-hidden="true"></div>
+
+      <div class="crosshair" id="hud-crosshair" aria-hidden="true">
+        <div class="hitmarker" id="hud-hitmarker"></div>
+      </div>
       <div class="aim-prompt" id="hud-aim-prompt">Click screen to aim (FPS Mode) · Esc to unlock cursor</div>
 
       <div class="toast-stack" id="hud-toasts"></div>
@@ -107,7 +141,9 @@ export class Hud {
     this.stripEl = this.root.querySelector('#hud-element-strip')!;
     this.hintEl = this.root.querySelector('#hud-controls-hint')!;
     this.crosshairEl = this.root.querySelector('#hud-crosshair')!;
+    this.hitmarkerEl = this.root.querySelector('#hud-hitmarker')!;
     this.aimPromptEl = this.root.querySelector('#hud-aim-prompt')!;
+    this.worldLayerEl = this.root.querySelector('#hud-world-layer')!;
     this.touchContainer = this.root.querySelector('#touch-root')!;
 
     this.root.querySelector('#btn-menu')?.addEventListener('click', () => this.callbacks.onOpenMenu());
@@ -123,6 +159,143 @@ export class Hud {
     window.setTimeout(() => {
       el.remove();
     }, 3200);
+  }
+
+  triggerHitmarker(isBlocked = false): void {
+    this.hitmarkerTimer = 0.16;
+    this.hitmarkerEl.classList.add('active');
+    this.hitmarkerEl.classList.toggle('blocked', isBlocked);
+  }
+
+  spawnFloatingText(
+    x: number,
+    y: number,
+    z: number,
+    text: string,
+    color: string,
+    variant: 'damage' | 'heal' | 'status' = 'damage'
+  ): void {
+    const el = document.createElement('div');
+    el.className = `float-text float-${variant}`;
+    el.textContent = text;
+    el.style.color = color;
+    this.worldLayerEl.appendChild(el);
+
+    const maxTtl = variant === 'status' ? 1.15 : 0.95;
+    this.floatingTexts.push({
+      el,
+      x,
+      y,
+      z,
+      vy: variant === 'status' ? 1.5 : 2.1,
+      ttl: maxTtl,
+      maxTtl,
+      offsetX: (Math.random() - 0.5) * 34,
+    });
+  }
+
+  updateWorldOverlays(
+    camera: THREE.PerspectiveCamera,
+    enemies: CombatEntity[],
+    dt: number
+  ): void {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
+    // Crosshair hitmarker decay
+    if (this.hitmarkerTimer > 0) {
+      this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
+      if (this.hitmarkerTimer <= 0) {
+        this.hitmarkerEl.classList.remove('active', 'blocked');
+      }
+    }
+
+    // Floating Damage / Heal / Status Popups
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const item = this.floatingTexts[i];
+      item.ttl -= dt;
+      if (item.ttl <= 0) {
+        item.el.remove();
+        this.floatingTexts.splice(i, 1);
+        continue;
+      }
+      item.y += item.vy * dt;
+      item.vy *= Math.max(0, 1 - 2.2 * dt);
+
+      this.tempVec.set(item.x, item.y, item.z).project(camera);
+      if (this.tempVec.z > 1) {
+        item.el.style.display = 'none';
+        continue;
+      }
+      const sx = (this.tempVec.x * 0.5 + 0.5) * width + item.offsetX;
+      const sy = (-this.tempVec.y * 0.5 + 0.5) * height;
+      const alpha = Math.min(1, item.ttl / (item.maxTtl * 0.35));
+      item.el.style.display = 'block';
+      item.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      item.el.style.opacity = alpha.toFixed(2);
+    }
+
+    // Overhead Enemy HP Bars
+    const activeIds = new Set<string>();
+    for (const enemy of enemies) {
+      if (enemy.hp <= 0) continue;
+      activeIds.add(enemy.id);
+
+      let bar = this.enemyBars.get(enemy.id);
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.className = 'enemy-overhead';
+        bar.innerHTML = `
+          <div class="enemy-overhead-header">
+            <span class="enemy-overhead-name"></span>
+            <span class="enemy-overhead-hp"></span>
+          </div>
+          <div class="enemy-overhead-track">
+            <div class="enemy-overhead-fill"></div>
+          </div>
+          <div class="enemy-overhead-statuses"></div>
+        `;
+        this.worldLayerEl.appendChild(bar);
+        this.enemyBars.set(enemy.id, bar);
+      }
+
+      const dist = camera.position.distanceTo(this.tempVec.set(enemy.x, enemy.y + 1.5, enemy.z));
+      this.tempVec.set(enemy.x, enemy.y + (enemy.isBoss ? 3.2 : 2.65), enemy.z).project(camera);
+
+      if (this.tempVec.z > 1 || dist > 34) {
+        bar.style.display = 'none';
+        continue;
+      }
+
+      const sx = (this.tempVec.x * 0.5 + 0.5) * width;
+      const sy = (-this.tempVec.y * 0.5 + 0.5) * height;
+      const hpPct = Math.max(0, Math.min(100, (enemy.hp / enemy.maxHp) * 100));
+
+      bar.style.display = 'block';
+      bar.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+
+      const nameEl = bar.querySelector('.enemy-overhead-name') as HTMLElement;
+      const hpTextEl = bar.querySelector('.enemy-overhead-hp') as HTMLElement;
+      const fillEl = bar.querySelector('.enemy-overhead-fill') as HTMLElement;
+      const statusEl = bar.querySelector('.enemy-overhead-statuses') as HTMLElement;
+
+      nameEl.textContent = enemy.name;
+      hpTextEl.textContent = `${Math.ceil(enemy.hp)}/${enemy.maxHp}`;
+      fillEl.style.width = `${hpPct}%`;
+
+      const statuses: string[] = [];
+      if (enemy.rootTimer > 0) statuses.push('<span class="status-pill root">ROOTED</span>');
+      if (enemy.slowTimer > 0) statuses.push('<span class="status-pill slow">SLOWED</span>');
+      if (enemy.guardBreakTimer > 0) statuses.push('<span class="status-pill guard">GUARD BROKEN</span>');
+      statusEl.innerHTML = statuses.join('');
+    }
+
+    for (const [id, bar] of this.enemyBars.entries()) {
+      if (!activeIds.has(id)) {
+        bar.remove();
+        this.enemyBars.delete(id);
+      }
+    }
   }
 
   update(params: {
@@ -181,9 +354,48 @@ export class Hud {
       this.interactEl.classList.remove('visible');
     }
 
-    // Tactical Spell Bar
-    const { matchedIndices, previewText } = previewSequence(player.queuedElements);
-    this.previewEl.textContent = previewText;
+    // Tactical Spell Bar + Rich Spell Effect Preview
+    const { steps, matchedIndices } = previewSequence(player.queuedElements);
+    if (steps.length === 0) {
+      this.previewEl.innerHTML = '';
+    } else {
+      const chipsHtml = steps
+        .map((step) => {
+          if (step.kind === 'recipe') {
+            const r = step.recipe;
+            const delivery = DELIVERY_LABELS[r.delivery];
+            const statParts: string[] = [];
+            if (r.damage > 0) statParts.push(`${r.damage} DMG`);
+            if (r.heal) statParts.push(`+${r.heal} HP`);
+            const statText = statParts.length > 0 ? `<span class="preview-stat">${statParts.join(' · ')}</span>` : '';
+            const prefix = step.isChainOverlap ? '⚡' : '';
+            return `<span class="preview-chip recipe">
+              <span class="preview-badge">${delivery}</span>
+              <span class="preview-name">${prefix}${r.name}</span>
+              ${statText}
+            </span>`;
+          } else {
+            const def = ELEMENTS[step.element];
+            return `<span class="preview-chip pulse">
+              <span class="preview-badge">Pulse</span>
+              <span class="preview-name" style="color:${def.color}">${def.name} Pulse</span>
+              <span class="preview-stat">${step.damage} DMG</span>
+            </span>`;
+          }
+        })
+        .join('<span class="preview-arrow">→</span>');
+
+      const lastStep = steps[steps.length - 1];
+      const detailLine =
+        lastStep.kind === 'recipe'
+          ? lastStep.recipe.combatRole
+          : 'Fast basic elemental bolt — queue another element to weave a combo Art!';
+
+      this.previewEl.innerHTML = `
+        <div class="preview-chips">${chipsHtml}</div>
+        <div class="preview-desc">${detailLine}</div>
+      `;
+    }
 
     // Crosshair & Click-to-Aim prompt
     this.crosshairEl.classList.toggle('active', matchedIndices.size > 0 || Boolean(lockTarget));
@@ -229,8 +441,8 @@ export class Hud {
 
       this.hintEl.textContent =
         device === 'gamepad'
-          ? 'L-Stick: Move · R-Stick: Aim · A/B/X/Y: Spells · LT: Block/Parry · RT: Cast · LB: Clear · RB: Dodge · R3: Lock-On · Start: Grimoire'
-          : 'WASD / Arrows / Numpad 8426: Move · Mouse: Aim · 1-4: Spells · LMB: Cast · RMB/Shift: Block · Space: Dodge · Q: Clear · Tab: Lock-On · G: Grimoire';
+          ? 'L-Stick: Move · L3/D-Down: Jump · RB: Dodge · R-Stick: Aim · A/B/X/Y: Spells · LT: Block · RT: Cast · LB: Clear · R3: Lock-On · Start: Grimoire'
+          : 'WASD: Move · Space: Jump · Ctrl/C/2×Move: Dodge · Mouse: Aim · 1-4: Spells · LMB: Cast · RMB/Shift: Block · Q: Clear · Tab: Lock-On · G: Grimoire';
     }
   }
 }

@@ -16,6 +16,7 @@ export interface GamepadPollResult {
   blockHeld: boolean;
   castPressed: boolean;
   clearPressed: boolean;
+  jumpPressed: boolean;
   dodgePressed: boolean;
   lockOnPressed: boolean;
   interactPressed: boolean;
@@ -72,6 +73,7 @@ export class GamepadAdapter {
       blockHeld: false,
       castPressed: false,
       clearPressed: false,
+      jumpPressed: false,
       dodgePressed: false,
       lockOnPressed: false,
       interactPressed: false,
@@ -132,6 +134,7 @@ export class GamepadAdapter {
       blockHeld: Boolean(pressed[6]), // LT
       castPressed: edge(7), // RT
       clearPressed: edge(4), // LB
+      jumpPressed: edge(10) || edge(13), // L3 or D-Pad Down
       dodgePressed: edge(5), // RB
       lockOnPressed: edge(11), // R3
       interactPressed: edge(12), // D-Pad Up to interact with Shrines/Pedestals

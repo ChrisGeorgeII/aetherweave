@@ -4,6 +4,7 @@ import { ELEMENTS, type ElementId } from '../sim/elements';
 import { previewSequence, type ExecutionStep } from '../sim/patternScanner';
 import { ChemistryGrid } from '../sim/chemistry';
 import {
+  applyImpulse,
   applyIncomingDamage,
   beginCast,
   clearQueuedBar,
@@ -14,6 +15,7 @@ import {
   setBlocking,
   stepCombatEntity,
   triggerDodge,
+  triggerJump,
   type CombatEntity,
 } from '../sim/combat';
 import {
@@ -271,9 +273,11 @@ export class AetherweaveEngine {
 
       if (r.heal) {
         caster.hp = Math.min(caster.maxHp, caster.hp + r.heal);
+        this.hud.spawnFloatingText(caster.x, caster.y + 2.1, caster.z, `+${r.heal} HP`, '#4ade80', 'heal');
       }
       if (r.delivery === 'self_ward') {
         caster.wardTimer = 6.0;
+        this.hud.spawnFloatingText(caster.x, caster.y + 2.4, caster.z, 'WARD UP', '#fde047', 'status');
       }
       if (r.delivery === 'dash') {
         caster.x += dirX * 7.5;
@@ -373,6 +377,14 @@ export class AetherweaveEngine {
     const moveWorldZ = right.z * input.moveX - fwd.z * input.moveY;
     const moveMag = Math.hypot(moveWorldX, moveWorldZ);
 
+    const supportY = this.getSupportHeight(this.player.x, this.player.z, this.player.y);
+
+    if (input.jumpPressed) {
+      if (triggerJump(this.player, supportY)) {
+        this.sound.playJump();
+      }
+    }
+
     if (input.dodgePressed) {
       const dx = moveMag > 0.1 ? moveWorldX : fwd.x;
       const dz = moveMag > 0.1 ? moveWorldZ : fwd.z;
@@ -382,9 +394,10 @@ export class AetherweaveEngine {
     if (this.player.dodgeTimer > 0) {
       this.player.x += this.player.vx * dt;
       this.player.z += this.player.vz * dt;
-    } else if (this.player.guardBreakTimer <= 0 && moveMag > 0.05) {
-      // Slow-walk while casting or blocking
-      const speed = this.player.activeCast ? 3.2 : this.player.isBlocking ? 4.4 : 8.5;
+    } else if (this.player.guardBreakTimer <= 0 && this.player.rootTimer <= 0 && moveMag > 0.05) {
+      // Slow-walk while casting, blocking, or slowed
+      const baseSpeed = this.player.activeCast ? 3.2 : this.player.isBlocking ? 4.4 : 8.5;
+      const speed = this.player.slowTimer > 0 ? baseSpeed * 0.55 : baseSpeed;
       const nx = moveWorldX / moveMag;
       const nz = moveWorldZ / moveMag;
       this.player.x += nx * speed * dt;
@@ -399,12 +412,13 @@ export class AetherweaveEngine {
       this.player.facingYaw = this.cameraRig.getFacingYaw();
     }
 
-    // Vertical physics (Updraft Pillar)
-    if (this.player.y > 0 || this.player.vy !== 0) {
+    // Vertical physics (Jump, Updraft Pillar, and landing on Magma Walls / Pillars)
+    const groundY = this.getSupportHeight(this.player.x, this.player.z, this.player.y);
+    if (this.player.y > groundY || this.player.vy !== 0) {
       this.player.y += this.player.vy * dt;
       this.player.vy -= 22 * dt;
-      if (this.player.y <= 0) {
-        this.player.y = 0;
+      if (this.player.y <= groundY) {
+        this.player.y = groundY;
         this.player.vy = 0;
       }
     }
@@ -432,9 +446,23 @@ export class AetherweaveEngine {
     for (const c of this.constructs) {
       stepConstructAI(c.ai, this.player, dt);
       stepCombatEntity(c.ai.entity, dt, (step) => this.executeSpellStep(c.ai.entity, step));
+      // Vertical physics for launched constructs (Boiling Geyser / Updraft Pillar)
+      if (c.ai.entity.y > 0 || c.ai.entity.vy !== 0) {
+        c.ai.entity.y += c.ai.entity.vy * dt;
+        c.ai.entity.vy -= 22 * dt;
+        if (c.ai.entity.y <= 0) {
+          c.ai.entity.y = 0;
+          c.ai.entity.vy = 0;
+        }
+      }
+      c.ai.entity.x = Math.max(-50, Math.min(50, c.ai.entity.x));
+      c.ai.entity.z = Math.max(-50, Math.min(50, c.ai.entity.z));
       c.rig.setLockedOn(c.ai.entity.id === this.lockedTargetId);
       c.rig.sync(c.ai.entity, this.simTime);
     }
+
+    // Ground Hazard DoT (Lava / Burning tiles — jumping hops safely over them!)
+    this.stepGroundHazards();
 
     // Step Projectiles, Chemistry & Puzzle Triggers
     this.stepProjectiles(dt);
@@ -450,6 +478,11 @@ export class AetherweaveEngine {
     this.vfx.stepBursts(dt);
     this.world.syncPuzzles(this.puzzles, this.simTime);
     this.cameraRig.update(this.sceneManager.camera, this.player, lockedTarget, dt);
+    this.hud.updateWorldOverlays(
+      this.sceneManager.camera,
+      this.constructs.map((c) => c.ai.entity),
+      dt
+    );
 
     // Respawn player cleanly if HP reaches 0
     if (this.player.hp <= 0) {
@@ -530,6 +563,24 @@ export class AetherweaveEngine {
         }
       }
 
+      // Projectile Reflection via Aegis Mirror
+      if (p.delivery === 'projectile' || p.delivery === 'cone') {
+        for (const wall of this.projectiles) {
+          if (!wall.reflectsProjectiles || wall.casterId === p.casterId) continue;
+          const wallDist = Math.hypot(wall.x - p.x, wall.z - p.z);
+          if (wallDist <= wall.radius + 0.6) {
+            p.vx = -p.vx;
+            p.vz = -p.vz;
+            p.casterId = wall.casterId;
+            p.hitEntityIds.clear();
+            p.ttl = Math.max(p.ttl, 1.1);
+            this.vfx.spawnBurst(p.x, p.y, p.z, 0x3b82f6, 8);
+            this.hud.spawnFloatingText(p.x, p.y + 1.0, p.z, 'REFLECTED!', '#60a5fa', 'status');
+            break;
+          }
+        }
+      }
+
       // Combat Hit Detection
       if (p.damage > 0) {
         for (const target of allTargets) {
@@ -538,26 +589,80 @@ export class AetherweaveEngine {
           if (dist <= p.radius + 0.9) {
             p.hitEntityIds.add(target.id);
             const res = applyIncomingDamage(target, p.damage, p.guardDamage, this.simTime);
-            this.vfx.spawnBurst(target.x, 1.3, target.z, p.colorHex, 8);
+            this.vfx.spawnBurst(target.x, target.y + 1.3, target.z, p.colorHex, 8);
+
+            const hexColor = `#${p.colorHex.toString(16).padStart(6, '0')}`;
+            if (p.casterId === 'player' && (res.actualDamage > 0 || res.blocked)) {
+              this.hud.triggerHitmarker(res.blocked);
+            }
 
             if (res.perfectBlocked) {
               this.sound.playPerfectBlock();
               this.hud.showToast(`✦ PERFECT BLOCK! (+${res.manaRestored} MP)`, 'parry');
-            } else if (res.guardBroken && target.isPlayer) {
+              this.hud.spawnFloatingText(
+                target.x,
+                target.y + 2.2,
+                target.z,
+                `PERFECT BLOCK +${res.manaRestored} MP`,
+                '#38bdf8',
+                'status'
+              );
+            } else if (res.guardBroken) {
               this.sound.playGuardBreak();
-              this.hud.showToast('⚠ GUARD BROKEN! (Mana Depleted)');
+              if (target.isPlayer) {
+                this.hud.showToast('⚠ GUARD BROKEN! (Mana Depleted)');
+              }
+              this.hud.spawnFloatingText(target.x, target.y + 2.3, target.z, 'GUARD BREAK!', '#f87171', 'status');
+              if (res.actualDamage > 0) {
+                this.hud.spawnFloatingText(target.x, target.y + 1.8, target.z, `-${res.actualDamage}`, hexColor, 'damage');
+              }
+            } else if (res.blocked) {
+              this.sound.playHit(true);
+              this.hud.spawnFloatingText(
+                target.x,
+                target.y + 1.9,
+                target.z,
+                res.actualDamage > 0 ? `-${res.actualDamage} BLOCKED` : 'BLOCKED',
+                '#94a3b8',
+                'status'
+              );
+            } else if (res.actualDamage > 0) {
+              this.sound.playHit(false);
+              this.hud.spawnFloatingText(target.x, target.y + 1.85, target.z, `-${res.actualDamage}`, hexColor, 'damage');
+
+              // Apply spell physics & status effects on unblocked hit
+              if (p.knockback) {
+                const dx = target.x - p.x;
+                const dz = target.z - p.z;
+                const d = Math.hypot(dx, dz) || 1;
+                const dirX = p.knockback > 0 && Math.hypot(p.vx, p.vz) > 0.1 ? p.vx / Math.hypot(p.vx, p.vz) : dx / d;
+                const dirZ = p.knockback > 0 && Math.hypot(p.vx, p.vz) > 0.1 ? p.vz / Math.hypot(p.vx, p.vz) : dz / d;
+                applyImpulse(target, dirX * p.knockback, dirZ * p.knockback, 0);
+                this.hud.spawnFloatingText(
+                  target.x,
+                  target.y + 2.3,
+                  target.z,
+                  p.knockback > 0 ? 'KNOCKBACK' : 'PULLED',
+                  '#fbbf24',
+                  'status'
+                );
+              }
+              if (p.launchUp) {
+                applyImpulse(target, 0, 0, p.launchUp);
+                this.hud.spawnFloatingText(target.x, target.y + 2.3, target.z, 'LAUNCHED', '#7dd3fc', 'status');
+              }
+              if (p.slowDuration) {
+                target.slowTimer = Math.max(target.slowTimer, p.slowDuration);
+                this.hud.spawnFloatingText(target.x, target.y + 2.35, target.z, 'SLOWED', '#7dd3fc', 'status');
+              }
+              if (p.rootDuration) {
+                target.rootTimer = Math.max(target.rootTimer, p.rootDuration);
+                this.hud.spawnFloatingText(target.x, target.y + 2.35, target.z, 'ROOTED', '#4ade80', 'status');
+              }
             }
 
             if (!target.isPlayer && target.hp <= 0) {
-              const xp = target.isBoss ? 120 : 50;
-              const leveled = grantXp(this.player, xp);
-              this.save.level = this.player.level;
-              this.save.xp = this.player.xp;
-              persistSave(this.save);
-              this.hud.showToast(`Defeated ${target.name}! (+${xp} XP)`);
-              if (leveled) {
-                this.hud.showToast(`★ Level ${this.player.level}! Bar Space → ${this.player.maxBarSpace}`);
-              }
+              this.handleConstructDefeated(target);
             }
 
             if (p.delivery === 'projectile') {
@@ -571,6 +676,56 @@ export class AetherweaveEngine {
       if (p.ttl <= 0) {
         this.projectiles.splice(i, 1);
       }
+    }
+  }
+
+  private getSupportHeight(x: number, z: number, currentY: number): number {
+    let support = 0;
+    for (const p of this.projectiles) {
+      if (p.platformTopY === undefined) continue;
+      const dist = Math.hypot(x - p.x, z - p.z);
+      if (dist <= p.radius + 0.55 && currentY >= p.platformTopY - 0.7) {
+        support = Math.max(support, p.platformTopY);
+      }
+    }
+    return support;
+  }
+
+  private stepGroundHazards(): void {
+    const entities: CombatEntity[] = [
+      this.player,
+      ...this.constructs.map((c) => c.ai.entity),
+    ];
+
+    for (const entity of entities) {
+      if (entity.hp <= 0 || entity.y > 0.15 || entity.hazardTickTimer > 0) continue;
+      const cell = this.chemistry.getCellAtWorld(entity.x, entity.z);
+      if (!cell) continue;
+      if (cell.surface === 'lava' || cell.surface === 'burning') {
+        const dmg = cell.surface === 'lava' ? 8 : 5;
+        const color = cell.surface === 'lava' ? '#ef4444' : '#fb923c';
+        entity.hazardTickTimer = 0.75;
+        const res = applyIncomingDamage(entity, dmg, 4, this.simTime);
+        if (res.actualDamage > 0) {
+          this.hud.spawnFloatingText(entity.x, entity.y + 1.75, entity.z, `-${res.actualDamage}`, color, 'damage');
+          this.hud.spawnFloatingText(entity.x, entity.y + 2.25, entity.z, 'BURNING', color, 'status');
+          if (!entity.isPlayer && entity.hp <= 0) {
+            this.handleConstructDefeated(entity);
+          }
+        }
+      }
+    }
+  }
+
+  private handleConstructDefeated(target: CombatEntity): void {
+    const xp = target.isBoss ? 120 : 50;
+    const leveled = grantXp(this.player, xp);
+    this.save.level = this.player.level;
+    this.save.xp = this.player.xp;
+    persistSave(this.save);
+    this.hud.showToast(`Defeated ${target.name}! (+${xp} XP)`);
+    if (leveled) {
+      this.hud.showToast(`★ Level ${this.player.level}! Bar Space → ${this.player.maxBarSpace}`);
     }
   }
 

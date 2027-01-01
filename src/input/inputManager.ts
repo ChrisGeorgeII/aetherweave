@@ -17,6 +17,7 @@ export interface InputFrame {
   blockHeld: boolean;
   castPressed: boolean;
   clearPressed: boolean;
+  jumpPressed: boolean;
   dodgePressed: boolean;
   lockOnPressed: boolean;
   interactPressed: boolean;
@@ -101,6 +102,7 @@ export class InputManager {
       blockHeld: km.blockHeld || gp.blockHeld || tc.blockHeld,
       castPressed: km.castPressed || gp.castPressed || tc.castPressed,
       clearPressed: km.clearPressed || gp.clearPressed || tc.clearPressed,
+      jumpPressed: km.jumpPressed || gp.jumpPressed || tc.jumpPressed,
       dodgePressed: km.dodgePressed || gp.dodgePressed || tc.dodgePressed,
       lockOnPressed: km.lockOnPressed || gp.lockOnPressed || tc.lockOnPressed,
       interactPressed: km.interactPressed || gp.interactPressed || tc.interactPressed,

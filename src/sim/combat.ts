@@ -35,6 +35,10 @@ export interface CombatEntity {
   dodgeTimer: number;
   wardTimer: number;
   slowTimer: number;
+  rootTimer: number;
+  knockbackVx: number;
+  knockbackVz: number;
+  hazardTickTimer: number;
   activeCast: ActiveCastChain | null;
 }
 
@@ -94,6 +98,10 @@ export function createCombatEntity(params: {
     dodgeTimer: 0,
     wardTimer: 0,
     slowTimer: 0,
+    rootTimer: 0,
+    knockbackVx: 0,
+    knockbackVz: 0,
+    hazardTickTimer: 0,
     activeCast: null,
   };
 }
@@ -156,8 +164,23 @@ export function setBlocking(entity: CombatEntity, blocking: boolean, simTime: nu
   entity.isBlocking = blocking;
 }
 
+export function triggerJump(entity: CombatEntity, groundY = 0): boolean {
+  if (entity.guardBreakTimer > 0 || entity.rootTimer > 0) return false;
+  if (entity.y > groundY + 0.14 || entity.vy > 0.15) return false;
+  entity.vy = 9.2;
+  return true;
+}
+
+export function applyImpulse(entity: CombatEntity, ix: number, iz: number, upVy = 0): void {
+  entity.knockbackVx += ix;
+  entity.knockbackVz += iz;
+  if (upVy > 0) {
+    entity.vy = Math.max(entity.vy, upVy);
+  }
+}
+
 export function triggerDodge(entity: CombatEntity, dirX: number, dirZ: number): boolean {
-  if (entity.guardBreakTimer > 0 || entity.dodgeTimer > 0) return false;
+  if (entity.guardBreakTimer > 0 || entity.dodgeTimer > 0 || entity.rootTimer > 0) return false;
   // Dodge-Cancel: dodging immediately aborts an active cast chain
   if (entity.activeCast) {
     cancelActiveCast(entity);
@@ -268,6 +291,20 @@ export function stepCombatEntity(
   if (entity.dodgeTimer > 0) entity.dodgeTimer = Math.max(0, entity.dodgeTimer - dt);
   if (entity.wardTimer > 0) entity.wardTimer = Math.max(0, entity.wardTimer - dt);
   if (entity.slowTimer > 0) entity.slowTimer = Math.max(0, entity.slowTimer - dt);
+  if (entity.rootTimer > 0) entity.rootTimer = Math.max(0, entity.rootTimer - dt);
+  if (entity.hazardTickTimer > 0) entity.hazardTickTimer = Math.max(0, entity.hazardTickTimer - dt);
+
+  // Knockback / Pull impulse decay
+  if (Math.abs(entity.knockbackVx) > 0.05 || Math.abs(entity.knockbackVz) > 0.05) {
+    entity.x += entity.knockbackVx * dt;
+    entity.z += entity.knockbackVz * dt;
+    const damp = Math.max(0, 1 - 6.5 * dt);
+    entity.knockbackVx *= damp;
+    entity.knockbackVz *= damp;
+  } else {
+    entity.knockbackVx = 0;
+    entity.knockbackVz = 0;
+  }
 
   // Passive Mana Regeneration (boosted slightly inside Radiant Ward, reduced while blocking)
   const wardBonus = entity.wardTimer > 0 ? 8 : 0;
